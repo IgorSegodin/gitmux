@@ -1,0 +1,155 @@
+//! Bash completion. The script tests need bash 4+ and git's bash completion;
+//! they are skipped (with a note) when either is missing.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use common::{TempDir, git, init_repo};
+use gitmux::completion::{merge_distinct, script};
+
+#[test]
+fn merge_keeps_first_occurrence_order() {
+    assert_eq!(
+        merge_distinct(["main\nfeature\n", "main\nhotfix\nfeature\n"]),
+        ["main", "feature", "hotfix"]
+    );
+    assert!(merge_distinct(Vec::<&str>::new()).is_empty());
+}
+
+#[test]
+fn only_bash_is_supported() {
+    assert!(script("bash").is_some());
+    assert!(script("fish").is_none());
+}
+
+fn git_completion_file() -> Option<PathBuf> {
+    let from_env = std::env::var_os("GIT_COMPLETION_BASH").map(PathBuf::from);
+    let known = [
+        "/opt/homebrew/etc/bash_completion.d/git-completion.bash",
+        "/usr/local/etc/bash_completion.d/git-completion.bash",
+        "/usr/share/bash-completion/completions/git",
+        "/usr/share/git/completion/git-completion.bash",
+        "/Library/Developer/CommandLineTools/usr/share/git-core/git-completion.bash",
+    ];
+    from_env
+        .into_iter()
+        .chain(known.iter().map(PathBuf::from))
+        .find(|p| p.is_file())
+}
+
+fn bash_is_modern() -> bool {
+    Command::new("bash")
+        .args(["-c", "(( BASH_VERSINFO[0] >= 4 ))"])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Completes each line in a fresh bash in `dir` and returns the sorted,
+/// distinct candidates per line.
+fn complete(dir: &Path, lines: &[&str]) -> Option<Vec<Vec<String>>> {
+    let Some(git_completion) = git_completion_file() else {
+        eprintln!("skipped: git bash completion not found (set GIT_COMPLETION_BASH)");
+        return None;
+    };
+    if !bash_is_modern() {
+        eprintln!("skipped: bash 4 or newer is needed");
+        return None;
+    }
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_gitmux")).parent().unwrap();
+    let mut test_script = format!(
+        r#"
+        export PATH="{bin}:$PATH"
+        source "{git_completion}"
+        eval "$(gitmux --completion bash)"
+        original=$(declare -f __git)
+        t() {{
+            COMP_LINE="$1"; COMP_POINT=${{#COMP_LINE}}
+            read -ra COMP_WORDS <<<"$COMP_LINE"
+            [[ $COMP_LINE == *" " ]] && COMP_WORDS+=("")
+            COMP_CWORD=$(( ${{#COMP_WORDS[@]}} - 1 ))
+            COMPREPLY=()
+            _gitmux
+            printf '%s\n' "${{COMPREPLY[@]}}" | sed 's/ *$//' | sort -u | paste -sd, -
+        }}
+        "#,
+        bin = bin_dir.display(),
+        git_completion = git_completion.display(),
+    );
+    for line in lines {
+        test_script += &format!("t '{line}'\n");
+    }
+    test_script += "[[ $(declare -f __git) == \"$original\" ]] || echo '__git was not restored'\n";
+
+    let out = common::isolate(
+        Command::new("bash")
+            .args(["--norc", "--noprofile", "-c", &test_script])
+            .current_dir(dir),
+    )
+    .output()
+    .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("__git was not restored"), "{text}");
+    Some(
+        text.lines()
+            .map(|l| {
+                l.split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+fn workspace() -> TempDir {
+    let t = TempDir::new();
+    init_repo(&t.path().join("one"));
+    init_repo(&t.path().join("nested/two"));
+    git(&t.path().join("one"), &["branch", "only-in-one"]);
+    git(&t.path().join("nested/two"), &["branch", "only-in-two"]);
+    t
+}
+
+#[test]
+fn completes_branches_from_all_or_selected_repositories() {
+    let t = workspace();
+    let Some(results) = complete(
+        t.path(),
+        &[
+            "gitmux switch only",
+            "gitmux -r one switch only",
+            "gitmux -r one -r two -- rebase only",
+            "gitmux -d 1 switch only",
+        ],
+    ) else {
+        return;
+    };
+    assert_eq!(results[0], ["only-in-one", "only-in-two"]);
+    assert_eq!(results[1], ["only-in-one"]);
+    assert_eq!(results[2], ["only-in-one", "only-in-two"]);
+    assert_eq!(results[3], ["only-in-one"]);
+}
+
+#[test]
+fn completes_gitmux_options_repos_and_git_commands() {
+    let t = workspace();
+    let Some(results) = complete(
+        t.path(),
+        &[
+            "gitmux --dep",
+            "gitmux -r ",
+            "gitmux -r one -r n",
+            "gitmux swi",
+            "gitmux fetch --pru",
+        ],
+    ) else {
+        return;
+    };
+    assert_eq!(results[0], ["--depth"]);
+    assert_eq!(results[1], ["nested/two", "one"]);
+    assert_eq!(results[2], ["nested/two"]);
+    assert_eq!(results[3], ["switch"]);
+    assert_eq!(results[4], ["--prune", "--prune-tags"]);
+}
