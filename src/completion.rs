@@ -86,6 +86,37 @@ _gitmux_reply() {
     COMPREPLY=("${COMPREPLY[@]/%/ }")
 }
 
+# Completes after `gitmux ... sync`; $1 is the index of `sync`. Uses the
+# scope and repos arrays of _gitmux.
+_gitmux_complete_sync() {
+    local i=$1 cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} j
+    if (( COMP_CWORD == i + 1 )); then
+        _gitmux_reply "pull push" "$cur"
+        return
+    fi
+    # Repository options may also follow `sync pull`.
+    for (( j = i + 2; j < COMP_CWORD - 1; j++ )); do
+        case ${COMP_WORDS[j]} in
+            -r|--repo) repos+=(-r "${COMP_WORDS[j+1]}") ;;
+            -d|--depth) scope+=(-d "${COMP_WORDS[j+1]}") ;;
+        esac
+    done
+    case $prev in
+        --from)
+            _gitmux_reply "$(command gitmux "${scope[@]}" "${repos[@]}" --complete-git -- \
+                for-each-ref '--format=%(refname:lstrip=3)' refs/remotes 2>/dev/null | grep -vx HEAD)" "$cur"
+            return ;;
+        -r|--repo)
+            _gitmux_reply "$(command gitmux "${scope[@]}" --list-repos 2>/dev/null)" "$cur"
+            return ;;
+        -d|--depth) return ;;
+    esac
+    case ${COMP_WORDS[i+1]} in
+        pull) _gitmux_reply "--default --from --reset -y --yes -n --dry-run -r --repo -d --depth" "$cur" ;;
+        push) _gitmux_reply "-y --yes -n --dry-run -r --repo -d --depth" "$cur" ;;
+    esac
+}
+
 _gitmux() {
     local cur=${COMP_WORDS[COMP_CWORD]}
     local -a scope=() repos=()
@@ -120,6 +151,11 @@ _gitmux() {
         return 0
     fi
 
+    if [[ -z $after_dashes && ${COMP_WORDS[i]} == sync ]] && (( i < COMP_CWORD )); then
+        _gitmux_complete_sync "$i"
+        return 0
+    fi
+
     local -a paths=()
     mapfile -t paths < <(command gitmux "${scope[@]}" "${repos[@]}" --list-paths 2>/dev/null)
     (( ${#paths[@]} )) && _gitmux_load_git_completion || return 0
@@ -146,6 +182,10 @@ _gitmux() {
     fi
     __git_func_wrap __git_main
     [[ -n $saved_git_fn ]] && eval "$saved_git_fn"
+    # gitmux's own command, next to git's.
+    if (( new_cword == 3 )) && [[ -z $after_dashes && sync == "${new_words[3]}"* ]]; then
+        COMPREPLY+=("sync ")
+    fi
     return 0
 }
 

@@ -153,3 +153,46 @@ fn completes_gitmux_options_repos_and_git_commands() {
     assert_eq!(results[3], ["switch"]);
     assert_eq!(results[4], ["--prune", "--prune-tags"]);
 }
+
+#[test]
+fn completes_sync_commands_options_and_branches() {
+    let t = workspace();
+    let one = t.path().join("one");
+    git(
+        t.path(),
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    git(&one, &["remote", "add", "origin", "../remote.git"]);
+    git(&one, &["push", "-q", "origin", "main", "only-in-one"]);
+    let Some(results) = complete(
+        t.path(),
+        &[
+            "gitmux sy",
+            "gitmux sync ",
+            "gitmux sync pull --d",
+            "gitmux sync push -",
+            "gitmux sync pull --from ",
+            "gitmux sync pull -r ",
+        ],
+    ) else {
+        return;
+    };
+    assert_eq!(results[0], ["sync"]);
+    assert_eq!(results[1], ["pull", "push"]);
+    assert_eq!(results[2], ["--default", "--depth", "--dry-run"]);
+    assert_eq!(
+        results[3],
+        [
+            "--depth",
+            "--dry-run",
+            "--repo",
+            "--yes",
+            "-d",
+            "-n",
+            "-r",
+            "-y"
+        ]
+    );
+    assert_eq!(results[4], ["main", "only-in-one"]);
+    assert_eq!(results[5], ["nested/two", "one"]);
+}

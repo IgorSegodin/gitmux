@@ -58,3 +58,12 @@ where
         }
     });
 }
+
+/// Runs a git query in `dir`; returns its trimmed output if it succeeded.
+pub fn query(dir: &Path, args: &[&str]) -> Option<String> {
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let out = capture(dir, &args).ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}

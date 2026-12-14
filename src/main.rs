@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use gitmux::cli::{self, Action};
 use gitmux::style::Style;
-use gitmux::{completion, discover, git, run, status};
+use gitmux::{completion, discover, git, run, status, sync};
 
 fn main() -> ExitCode {
     let opts = match cli::parse(std::env::args().skip(1)) {
@@ -78,6 +78,12 @@ fn main() -> ExitCode {
         }
         Action::Run(args) => {
             if !run::run_all(&repos, args, opts.mode.is_parallel(args), &style) {
+                return ExitCode::FAILURE;
+            }
+        }
+        Action::Sync(sync_opts) => {
+            let parallel = opts.mode != cli::Mode::Sequential;
+            if !sync::run(&repos, sync_opts, !opts.repos.is_empty(), parallel, &style) {
                 return ExitCode::FAILURE;
             }
         }

@@ -127,3 +127,83 @@ fn parallel_mode() {
     assert_eq!(parse(["-p", "pull"]).unwrap().mode, Mode::Parallel);
     assert_eq!(parse(["-s", "fetch"]).unwrap().mode, Mode::Sequential);
 }
+
+mod sync {
+    use gitmux::cli::{Action, Source, SyncCommand, SyncOptions, parse};
+
+    fn sync(args: &[&str]) -> SyncOptions {
+        match parse(args.iter().copied()).unwrap().action {
+            Action::Sync(s) => s,
+            other => panic!("expected sync, got {other:?}"),
+        }
+    }
+
+    fn pull(source: Source, reset: bool) -> SyncCommand {
+        SyncCommand::Pull { source, reset }
+    }
+
+    #[test]
+    fn pull_sources() {
+        assert_eq!(
+            sync(&["sync", "pull"]).command,
+            pull(Source::Upstream, false)
+        );
+        assert_eq!(
+            sync(&["sync", "pull", "--default"]).command,
+            pull(Source::Default, false)
+        );
+        assert_eq!(
+            sync(&["sync", "pull", "--from", "develop"]).command,
+            pull(Source::Branch("develop".into()), false)
+        );
+        assert_eq!(
+            sync(&["sync", "pull", "--from=upstream/main", "--reset"]).command,
+            pull(Source::Branch("upstream/main".into()), true)
+        );
+        assert_eq!(
+            sync(&["sync", "pull", "--reset"]).command,
+            pull(Source::Upstream, true)
+        );
+    }
+
+    #[test]
+    fn push_and_shared_flags() {
+        let s = sync(&["sync", "push", "-y", "--dry-run"]);
+        assert_eq!(s.command, SyncCommand::Push);
+        assert!(s.yes && s.dry_run);
+        let s = sync(&["sync", "pull"]);
+        assert!(!s.yes && !s.dry_run);
+    }
+
+    #[test]
+    fn repo_options_before_or_after() {
+        let opts = parse(["-r", "a", "sync", "pull", "-r", "b", "-d", "3"]).unwrap();
+        assert_eq!(opts.repos, ["a", "b"]);
+        assert_eq!(opts.depth, 3);
+    }
+
+    #[test]
+    fn invalid_combinations() {
+        for args in [
+            &["sync"][..],
+            &["sync", "fetch"],
+            &["sync", "pull", "--default", "--from", "x"],
+            &["sync", "pull", "--default", "--reset"],
+            &["sync", "push", "--reset"],
+            &["sync", "push", "--from", "x"],
+            &["sync", "pull", "--from"],
+            &["sync", "pull", "--bogus"],
+        ] {
+            assert!(
+                parse(args.iter().copied()).is_err(),
+                "{args:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn double_dash_sends_sync_to_git() {
+        let opts = parse(["--", "sync", "pull"]).unwrap();
+        assert_eq!(opts.action, Action::Run(vec!["sync".into(), "pull".into()]));
+    }
+}
