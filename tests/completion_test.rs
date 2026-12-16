@@ -20,8 +20,17 @@ fn merge_keeps_first_occurrence_order() {
 
 #[test]
 fn only_bash_is_supported() {
-    assert!(script("bash").is_some());
-    assert!(script("fish").is_none());
+    assert!(script("bash", None).is_some());
+    assert!(script("fish", None).is_none());
+}
+
+#[test]
+fn script_names_its_own_binary_quoted_for_bash() {
+    let bash = script("bash", Some(Path::new("/my tools/it's/gitmux"))).unwrap();
+    assert!(
+        bash.contains(r"_gitmux_bin='/my tools/it'\''s/gitmux'"),
+        "{bash}"
+    );
 }
 
 fn git_completion_file() -> Option<PathBuf> {
@@ -46,9 +55,19 @@ fn bash_is_modern() -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Completes each line in a fresh bash in `dir` and returns the sorted,
-/// distinct candidates per line.
+/// Completes each line in a fresh bash in `dir`, with gitmux on PATH, and
+/// returns the sorted, distinct candidates per line.
 fn complete(dir: &Path, lines: &[&str]) -> Option<Vec<Vec<String>>> {
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_gitmux")).parent().unwrap();
+    complete_with(
+        dir,
+        &format!(r#"export PATH="{}:$PATH""#, bin_dir.display()),
+        lines,
+    )
+}
+
+/// Like `complete`, with `setup` making the gitmux command available.
+fn complete_with(dir: &Path, setup: &str, lines: &[&str]) -> Option<Vec<Vec<String>>> {
     let Some(git_completion) = git_completion_file() else {
         eprintln!("skipped: git bash completion not found (set GIT_COMPLETION_BASH)");
         return None;
@@ -57,10 +76,9 @@ fn complete(dir: &Path, lines: &[&str]) -> Option<Vec<Vec<String>>> {
         eprintln!("skipped: bash 4 or newer is needed");
         return None;
     }
-    let bin_dir = Path::new(env!("CARGO_BIN_EXE_gitmux")).parent().unwrap();
     let mut test_script = format!(
         r#"
-        export PATH="{bin}:$PATH"
+        {setup}
         source "{git_completion}"
         eval "$(gitmux --completion bash)"
         original=$(declare -f __git)
@@ -74,7 +92,6 @@ fn complete(dir: &Path, lines: &[&str]) -> Option<Vec<Vec<String>>> {
             printf '%s\n' "${{COMPREPLY[@]}}" | sed 's/ *$//' | sort -u | paste -sd, -
         }}
         "#,
-        bin = bin_dir.display(),
         git_completion = git_completion.display(),
     );
     for line in lines {
@@ -195,4 +212,29 @@ fn completes_sync_commands_options_and_branches() {
     );
     assert_eq!(results[4], ["main", "only-in-one"]);
     assert_eq!(results[5], ["nested/two", "one"]);
+}
+
+#[test]
+fn completes_when_gitmux_is_only_an_alias() {
+    let t = workspace();
+    let setup = format!(
+        "shopt -s expand_aliases\nalias gitmux='{}'",
+        env!("CARGO_BIN_EXE_gitmux")
+    );
+    let Some(results) = complete_with(
+        t.path(),
+        &setup,
+        &[
+            "gitmux swi",
+            "gitmux switch only",
+            "gitmux -r ",
+            "gitmux sync pull -r ",
+        ],
+    ) else {
+        return;
+    };
+    assert_eq!(results[0], ["switch"]);
+    assert_eq!(results[1], ["only-in-one", "only-in-two"]);
+    assert_eq!(results[2], ["nested/two", "one"]);
+    assert_eq!(results[3], ["nested/two", "one"]);
 }

@@ -23,7 +23,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Action::Completion(shell) => {
-            return match completion::script(shell) {
+            return match completion::script(shell, std::env::current_exe().ok().as_deref()) {
                 Some(script) => {
                     print!("{script}");
                     ExitCode::SUCCESS

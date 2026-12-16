@@ -8,7 +8,9 @@ To turn it on, add this to `~/.bashrc` (see [Installation](../installation.md)):
 eval "$(gitmux --completion bash)"
 ```
 
-Only bash is supported.
+Only bash is supported. The script calls the gitmux binary that printed it,
+so it works whether `gitmux` is on PATH or only an alias. If you move the
+binary, open a new shell so the script is loaded again.
 
 ## What completes
 

@@ -8,6 +8,7 @@
 //! merges the answers.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use crate::discover::Repo;
 use crate::git;
@@ -47,14 +48,36 @@ pub fn merge_distinct<'a>(outputs: impl IntoIterator<Item = &'a str>) -> Vec<Str
     lines
 }
 
-pub fn script(shell: &str) -> Option<&'static str> {
+/// The completion script for `shell`. `exe` is the gitmux binary printing it:
+/// the script calls that binary, so completion also works when `gitmux` is an
+/// alias or not on PATH.
+pub fn script(shell: &str, exe: Option<&Path>) -> Option<String> {
     match shell {
-        "bash" => Some(BASH),
+        "bash" => {
+            let exe = exe.map_or(String::new(), |p| p.to_string_lossy().into_owned());
+            Some(BASH.replace("@GITMUX_BIN@", &bash_quote(&exe)))
+        }
         _ => None,
     }
 }
 
+/// Quotes `s` as a single bash word.
+fn bash_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
 pub const BASH: &str = r#"# gitmux bash completion. Load it with: eval "$(gitmux --completion bash)"
+
+# Runs the gitmux that printed this script (or, if that file is gone, the one
+# on PATH). `command gitmux` alone would miss a gitmux that is only an alias.
+_gitmux_bin=@GITMUX_BIN@
+_gitmux_run() {
+    if [[ -x $_gitmux_bin ]]; then
+        "$_gitmux_bin" "$@"
+    else
+        command gitmux "$@"
+    fi
+}
 
 _gitmux_load_git_completion() {
     declare -F __git_main >/dev/null && return 0
@@ -103,11 +126,11 @@ _gitmux_complete_sync() {
     done
     case $prev in
         --from)
-            _gitmux_reply "$(command gitmux "${scope[@]}" "${repos[@]}" --complete-git -- \
+            _gitmux_reply "$(_gitmux_run "${scope[@]}" "${repos[@]}" --complete-git -- \
                 for-each-ref '--format=%(refname:lstrip=3)' refs/remotes 2>/dev/null | grep -vx HEAD)" "$cur"
             return ;;
         -r|--repo)
-            _gitmux_reply "$(command gitmux "${scope[@]}" --list-repos 2>/dev/null)" "$cur"
+            _gitmux_reply "$(_gitmux_run "${scope[@]}" --list-repos 2>/dev/null)" "$cur"
             return ;;
         -d|--depth) return ;;
     esac
@@ -129,7 +152,7 @@ _gitmux() {
             -r|--repo|-d|--depth|--completion)
                 if (( i + 1 == COMP_CWORD )); then
                     case $w in
-                        -r|--repo) _gitmux_reply "$(command gitmux "${scope[@]}" --list-repos 2>/dev/null)" "$cur" ;;
+                        -r|--repo) _gitmux_reply "$(_gitmux_run "${scope[@]}" --list-repos 2>/dev/null)" "$cur" ;;
                         --completion) _gitmux_reply "bash" "$cur" ;;
                     esac
                     return 0
@@ -157,7 +180,7 @@ _gitmux() {
     fi
 
     local -a paths=()
-    mapfile -t paths < <(command gitmux "${scope[@]}" "${repos[@]}" --list-paths 2>/dev/null)
+    mapfile -t paths < <(_gitmux_run "${scope[@]}" "${repos[@]}" --list-paths 2>/dev/null)
     (( ${#paths[@]} )) && _gitmux_load_git_completion || return 0
 
     # Rewrite the line, up to the cursor, as `git -C <first repo> <git command>`.
@@ -178,7 +201,7 @@ _gitmux() {
     if (( ${#paths[@]} > 1 )); then
         saved_git_fn=$(declare -f __git)
         _gitmux_scope=("${scope[@]}" "${repos[@]}")
-        __git() { command gitmux "${_gitmux_scope[@]}" --complete-git -- "$@" 2>/dev/null; }
+        __git() { _gitmux_run "${_gitmux_scope[@]}" --complete-git -- "$@" 2>/dev/null; }
     fi
     __git_func_wrap __git_main
     [[ -n $saved_git_fn ]] && eval "$saved_git_fn"
